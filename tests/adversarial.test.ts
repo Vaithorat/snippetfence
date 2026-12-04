@@ -77,6 +77,25 @@ describe('agent bypass attempts', () => {
     expect(checkStagedChanges(dir).passed).toBe(true);
   });
 
+  it('allows wrapping existing code in a brand-new fence', () => {
+    const dir = repoWith('a\nb\nc\n');
+    stage(dir, 'a\n// @fence-begin new\nb\n// @fence-end\nc\n');
+    expect(checkStagedChanges(dir).passed).toBe(true);
+  });
+
+  it('allows committing a new file that contains fences', () => {
+    const dir = repoWith('a\n');
+    fs.writeFileSync(path.join(dir, 'g.ts'), '// @fence-begin x\nk\n// @fence-end\n');
+    git(dir, 'add', '.');
+    expect(checkStagedChanges(dir).passed).toBe(true);
+  });
+
+  it('still blocks editing inside a fence while adding a second one', () => {
+    const dir = repoWith(BASE);
+    stage(dir, BASE.replace('return true', 'return false') + '// @fence-begin more\nz\n// @fence-end\n');
+    expect(checkStagedChanges(dir).passed).toBe(false);
+  });
+
   it('CI ref check catches a --no-verify commit', () => {
     const dir = repoWith(BASE);
     const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf-8' }).trim();

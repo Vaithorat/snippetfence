@@ -22,7 +22,8 @@
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build",
-    "prepare": "husky"
+    "prepare": "husky",
+    "bench": "node bench/run.mjs"
   },
   "keywords": [
     "ai",

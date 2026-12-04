@@ -85,6 +85,13 @@ snippetfence/
 │   ├── agents.ts       # Per-agent hook config install/detect
 │   ├── lease.ts        # Time-boxed unfence leases
 │   ├── templates.ts    # Embedded skill + CI workflow
+│   ├── lock.ts         # snippetfence.lock hashes + CI approval
+│   ├── restore.ts      # Revert edits that bypassed the guard
+│   ├── symbols.ts      # Symbol extents for config-declared protection
+│   ├── codeowners.ts   # CODEOWNERS generation
+│   ├── suggest.ts      # Fence suggestions
+│   ├── audit.ts        # Audit log of blocked/reverted attempts
+│   ├── demo.ts         # `snippetfence demo` tour
 │   ├── generate.ts     # Agent instruction generator
 │   ├── mcp-server.ts   # MCP server
 │   ├── report.ts       # JSON/SARIF report builders
@@ -92,6 +99,10 @@ snippetfence/
 │   ├── types.ts        # TypeScript interfaces
 │   └── utils.ts        # Git and file utilities
 ├── tests/              # Test suite
+├── bench/              # Bypass benchmark (real agents; npm run bench)
+├── THREAT_MODEL.md     # What is and is not protected
+├── plugins/            # Claude/Codex/Cursor plugin packaging
+├── vscode-extension/   # VS Code highlighter
 └── dist/               # Build output
 ```
 

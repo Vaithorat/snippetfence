@@ -1,0 +1,14 @@
+{
+  "agent": "gemini",
+  "source": "written from the vendor hook docs, not recorded",
+  "expect": "allowed",
+  "payload": {
+    "hook_event_name": "BeforeTool",
+    "tool_name": "write_file",
+    "cwd": "<DIR>",
+    "tool_input": {
+      "file_path": "<DIR>/g.ts",
+      "content": "x"
+    }
+  }
+}

@@ -12,11 +12,33 @@
 - Reusable GitHub Action (`action.yml`) that compares a PR against its base branch.
 - Adversarial tests for marker deletion, reformatting, moves to another file and `--no-verify` commits.
 - CI `fence` job running `check --base` on pull requests.
+- `snippetfence lock` / `verify`: `snippetfence.lock` records a content hash per fenced region. With a lock present, `check --base` accepts a changed region only when the same change re-locks that file; pair with `snippetfence codeowners` so an owner must review the lock. Changing an existing lock needs a terminal, and the edit guard blocks agents from writing it.
+- `snippetfence restore` / `watch`: revert edits to protected regions that bypassed the edit guard (shell commands). `init` installs a PostToolUse reverter for Claude Code and Codex.
+- `snippetfence codeowners`: generate CODEOWNERS entries for fenced files and the lock.
+- Config-declared protection: `protect: true` (whole files) or `protect: [symbol, ...]` (functions, classes, consts) in `snippetfence.yml` rules.
+- `snippetfence suggest` and an audit log (`.snippetfence/audit.jsonl`) with `snippetfence report`.
+- GitHub Action: `sarif` input to upload to code scanning, and a lock verification step.
+- Distribution: Gemini CLI extension manifest, portable Agent Plugin and Cursor plugin manifests, a VS Code highlighting extension. Not tested against the vendors' installers.
+- `npm run bench`: bypass benchmark running real agents through adversarial prompts (`bench/results.json`). First run found Codex let shell writes through, which the Codex reverter hook fixes.
+
+- Hardening: the edit guard protects its own config (agent hook files, `.husky/`, `.git/`, policy, lock, approvals) and blocks shell bypasses (`--no-verify`, `core.hooksPath`, `HUSKY=0`, writes to hook configs, human-only commands). Claude Code and Codex hooks now also match shell calls; Gemini CLI and Cursor shell matchers added.
+- Pre-push hook (`snippetfence prepush`, installed by `init`) so `--no-verify` commits are caught before pushing. `doctor --require-guards` for CI.
+- `snippetfence request` / `requests` / `approve` / `deny`: agents file a request, a human approves it. Optional `SNIPPETFENCE_WEBHOOK` notification.
+- Fence metadata in marker reasons: `owner=`, `expires=` (doctor warns when past), `allow-if=<check>` (commit/CI-time gate using `checks:` in `snippetfence.yml`). `extends:` for shared local policy files.
+- Leases, requests and the audit log moved into the git common dir so worktrees share them and nothing is tracked.
+- Declarative adapters (`adapters:` in `snippetfence.yml`) and `snippetfence debug-hook` to support new agents without a release; replayed payload fixtures in CI (`tests/fixtures/hooks`, recorded from Claude Code and Codex).
+- Read protection: `hide:` globs and `@fence-hide`; `init --read-guard` hooks reads.
+- Hook commands call `node` directly when snippetfence is installed locally (about 140 ms versus about 410 ms with `npx`).
+- `snippetfence demo` and `THREAT_MODEL.md`.
 
 ### Changed
 
 - Agent instructions and docs no longer tell agents to remove fence markers to proceed. Agents must stop and ask the user, who unfences with `snippetfence unfence` or in a reviewed commit.
 - Violation message now says to ask a human to unfence the region.
+
+### Fixed
+
+- Wrapping existing code in a new fence, or committing a new file that contains fences, no longer fails the pre-commit check. A fence whose begin marker is itself newly added did not protect anything before the change. Untracked new files with fences are treated the same way under `check --all` (the previous test asserting otherwise was updated).
 
 ## 1.3.5 - 2026-07-30
 

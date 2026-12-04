@@ -246,3 +246,33 @@ function readHookIfExists(filePath: string): string {
     return '';
   }
 }
+
+const PRE_PUSH_LINE = 'npx snippetfence prepush "$@"';
+
+// Runs `check --base <remote sha>` on what is about to be pushed, so a --no-verify commit is still caught
+export function installPrePushHook(cwd: string): { success: boolean; message: string } {
+  const manager = detectHookManager(cwd);
+  if (manager === 'lefthook' || manager === 'pre-commit') {
+    return { success: true, message: 'Add `npx snippetfence prepush` as a pre-push job in your ' + manager + ' config (pre-push hook not written)' };
+  }
+  let target: string;
+  if (manager === 'husky') {
+    target = path.join(cwd, '.husky', 'pre-push');
+  } else {
+    try {
+      target = path.resolve(cwd, execFileSync('git', ['rev-parse', '--git-path', 'hooks/pre-push'], { cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim());
+    } catch {
+      return { success: true, message: 'Not a git repository; pre-push hook skipped' };
+    }
+  }
+  const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf-8') : '';
+  if (existing.includes('snippetfence')) return { success: true, message: 'Pre-push hook already installed' };
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, (existing.startsWith('#!') ? existing.trimEnd() : '#!/usr/bin/env sh\n' + existing.trimEnd()).trimEnd() + '\n' + PRE_PUSH_LINE + '\n', 'utf-8');
+  try {
+    fs.chmodSync(target, 0o755);
+  } catch {
+    // Windows
+  }
+  return { success: true, message: 'Pre-push hook installed at ' + path.relative(cwd, target) };
+}

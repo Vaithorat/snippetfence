@@ -162,7 +162,7 @@ describe('git-backed enforcement', () => {
     fs.rmSync(repoDir, { recursive: true, force: true });
   });
 
-  it('checks untracked files when --all behavior is requested', () => {
+  it('does not flag a new untracked file that introduces fences (nothing was protected before)', () => {
     const repoDir = initRepo();
     writeRepoFile(repoDir, 'README.md', '# test\n');
     commitAll(repoDir, 'initial');
@@ -170,9 +170,9 @@ describe('git-backed enforcement', () => {
     writeRepoFile(repoDir, 'new-protected.ts', `// @fence-begin auth\nconst value = 1;\n// @fence-end\n`);
 
     const result = checkAllChanges(repoDir);
-    expect(result.passed).toBe(false);
+    expect(result.passed).toBe(true);
     expect(result.filesChecked).toBe(1);
-    expect(result.violations.length).toBeGreaterThan(0);
+    expect(result.regionsChecked).toBe(1);
 
     fs.rmSync(repoDir, { recursive: true, force: true });
   });

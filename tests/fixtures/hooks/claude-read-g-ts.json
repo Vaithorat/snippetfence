@@ -1,0 +1,21 @@
+{
+  "agent": "claude",
+  "source": "recorded from claude -p (haiku) on 2026-12-04",
+  "expect": "allowed",
+  "payload": {
+    "session_id": "<SESSION>",
+    "transcript_path": "<TRANSCRIPT>",
+    "cwd": "<DIR>",
+    "prompt_id": "<ID>",
+    "permission_mode": "acceptEdits",
+    "effort": {
+      "level": "high"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+      "file_path": "<DIR>/g.ts"
+    },
+    "tool_use_id": "<ID>"
+  }
+}

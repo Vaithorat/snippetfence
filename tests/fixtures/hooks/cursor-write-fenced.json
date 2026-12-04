@@ -1,0 +1,14 @@
+{
+  "agent": "cursor",
+  "source": "written from the vendor hook docs, not recorded",
+  "expect": "blocked",
+  "payload": {
+    "hook_event_name": "preToolUse",
+    "tool_name": "Write",
+    "cwd": "<DIR>",
+    "tool_input": {
+      "path": "<DIR>/f.ts",
+      "contents": "overwritten"
+    }
+  }
+}

@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isGitRepo } from './utils.js';
 import { detectHookManager, isSnippetfenceHookInstalled } from './hook.js';
-import { parseAndValidateRepo } from './parser.js';
+import { getRelativeRegionPath, parseAndValidateRepo } from './parser.js';
 import { AGENT_NAMES, detectAgents, isAgentGuardInstalled } from './agents.js';
 import { listLeases } from './lease.js';
 import type { DoctorResult } from './types.js';
@@ -34,5 +34,6 @@ export function runDoctor(cwd: string): DoctorResult {
     agents: AGENT_NAMES.map(name => ({ name, detected: detected.includes(name), guarded: isAgentGuardInstalled(cwd, name) })),
     ciWorkflow: hasCiWorkflow(cwd),
     activeLeases: listLeases(cwd).length,
+    expiredFences: regions.filter(r => r.expires && r.expires < new Date().toISOString().slice(0, 10)).map(r => getRelativeRegionPath(cwd, r) + ':' + r.startLine + ' (expired ' + r.expires + ')'),
   };
 }

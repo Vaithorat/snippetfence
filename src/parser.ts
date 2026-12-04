@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import fg from 'fast-glob';
 import { DEFAULT_IGNORE, DEFAULT_INCLUDE, loadConfig, resolvePolicy, toRepoRelativePath, validateConfig } from './config.js';
+import { findSymbolRanges } from './symbols.js';
 import { getSyntaxForFile, getBeginPattern, getEndPattern } from './syntax.js';
 import type { EffectivePolicy, FenceWarning, ProtectedRegion, ResolvedConfig } from './types.js';
 
@@ -49,6 +50,19 @@ export function parseContent(
     regions.push(createRegion(counter, openRegion.startLine, lastContentLine, filePath, openRegion.reason, policy));
   }
 
+  // protection declared in snippetfence.yml instead of comment markers
+  const lastLine = lines.length > 0 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+  if (policy.protectFile && lastLine > 0) {
+    counter++;
+    regions.push(createRegion(counter, 1, lastLine, filePath, 'config: protected file', policy));
+  }
+  for (const symbol of policy.protectSymbols ?? []) {
+    for (const [start, end] of findSymbolRanges(lines, filePath, symbol)) {
+      counter++;
+      regions.push(createRegion(counter, start, end, filePath, 'config: symbol ' + symbol, policy));
+    }
+  }
+
   return regions;
 }
 
@@ -60,6 +74,8 @@ function createRegion(
   reason: string | undefined,
   policy: EffectivePolicy
 ): ProtectedRegion {
+  const meta = parseFenceMeta(reason);
+  const owners = [...(policy.owners ?? []), ...meta.owners];
   return {
     id: `region-${counter}`,
     startLine,
@@ -67,7 +83,9 @@ function createRegion(
     filePath: path.resolve(filePath),
     reason,
     severity: policy.severity,
-    owners: policy.owners ? [...policy.owners] : undefined,
+    owners: owners.length > 0 ? owners : undefined,
+    allowIf: meta.allowIf,
+    expires: meta.expires,
     tags: policy.tags ? [...policy.tags] : undefined,
     message: policy.message,
   };
@@ -261,6 +279,9 @@ function getSafeConfig(rootDir: string): ResolvedConfig {
 
 function loadConfigFallback(rootDir: string): ResolvedConfig {
   return {
+    checks: {},
+    adapters: {},
+    hide: [],
     include: [...DEFAULT_INCLUDE],
     exclude: [...DEFAULT_IGNORE],
     defaults: { severity: 'error' },
@@ -273,4 +294,14 @@ const YAML_CONFIG_FILE = 'snippetfence.yml';
 
 export function getRelativeRegionPath(rootDir: string, region: ProtectedRegion): string {
   return toRepoRelativePath(rootDir, region.filePath);
+}
+
+// Fence reasons may carry `owner=@team`, `expires=YYYY-MM-DD` and `allow-if=<check name>` tokens
+export function parseFenceMeta(reason?: string): { owners: string[]; expires?: string; allowIf?: string } {
+  const text = reason ?? '';
+  return {
+    owners: [...text.matchAll(/\bowner=(@[\w./-]+)/g)].map(m => m[1]),
+    expires: /\bexpires=(\d{4}-\d{2}-\d{2})\b/.exec(text)?.[1],
+    allowIf: /\ballow-if=([\w.-]+)/.exec(text)?.[1],
+  };
 }

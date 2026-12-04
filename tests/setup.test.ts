@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installAgentGuard, isAgentGuardInstalled, parseAgents } from '../src/agents.js';
-import { grantLease, listLeases, parseDuration, revokeLease, leasedPaths } from '../src/lease.js';
+import { grantLease, leaseStorePath, listLeases, parseDuration, revokeLease, leasedPaths } from '../src/lease.js';
 import { guardToolCall } from '../src/guard.js';
 import { checkStagedChanges } from '../src/enforcer.js';
 import { CI_WORKFLOW, SKILL_MD } from '../src/templates.js';
@@ -102,7 +102,7 @@ describe('leases', () => {
   it('ignores expired leases', () => {
     const dir = repo();
     grantLease(dir, path.join(dir, 'f.ts'), 1);
-    const store = path.join(dir, '.snippetfence/leases.json');
+    const store = leaseStorePath(dir);
     fs.writeFileSync(store, JSON.stringify([{ file: 'f.ts', expiresAt: new Date(Date.now() - 1000).toISOString() }]));
     expect(leasedPaths(dir).size).toBe(0);
   });
@@ -162,6 +162,14 @@ describe('init', () => {
 describe('shipped assets match templates', () => {
   it('plugin skill equals SKILL_MD', () => {
     expect(fs.readFileSync(path.join(ROOT, 'plugins/snippetfence/skills/snippetfence/SKILL.md'), 'utf-8')).toBe(SKILL_MD);
+  });
+  it('gemini extension ships the same skill and version', () => {
+    expect(fs.readFileSync(path.join(ROOT, 'skills/snippetfence/SKILL.md'), 'utf-8')).toBe(SKILL_MD);
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8')).version;
+    for (const f of ['gemini-extension.json', 'plugins/snippetfence/plugin.json', 'plugins/snippetfence/.cursor-plugin/plugin.json']) {
+      expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf-8')).version).toBe(pkg);
+    }
+    expect(fs.readFileSync(path.join(ROOT, 'hooks/hooks.json'), 'utf-8')).toContain('guard --agent gemini');
   });
   it('plugin version matches package version', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8')).version;

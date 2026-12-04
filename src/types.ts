@@ -8,6 +8,8 @@ export interface ProtectedRegion {
   owners?: string[];
   tags?: string[];
   message?: string;
+  allowIf?: string; // name of a check in snippetfence.yml `checks`; edits are allowed when it passes at commit/CI time
+  expires?: string; // YYYY-MM-DD review date
 }
 
 export interface Violation {
@@ -39,6 +41,8 @@ export interface PolicyMetadata {
 
 export interface EffectivePolicy {
   severity: PolicySeverity;
+  protectFile?: boolean;
+  protectSymbols?: string[];
   owners?: string[];
   tags?: string[];
   message?: string;
@@ -51,6 +55,7 @@ export interface LegacyConfig {
 
 export interface ConfigRule extends PolicyMetadata {
   paths: string[];
+  protect?: boolean | string[]; // true: whole file; list: named symbols
 }
 
 export interface YamlConfig extends LegacyConfig {
@@ -58,7 +63,25 @@ export interface YamlConfig extends LegacyConfig {
   rules?: ConfigRule[];
 }
 
+export interface AdapterSpec {
+  tool?: string;
+  file?: string;
+  old?: string;
+  new?: string;
+  content?: string;
+  command?: string;
+  cwd?: string;
+  write_tools?: string[];
+  edit_tools?: string[];
+  delete_tools?: string[];
+  shell_tools?: string[];
+  read_tools?: string[];
+}
+
 export interface SnippetfenceConfig extends LegacyConfig {
+  checks?: Record<string, string>;
+  adapters?: Record<string, AdapterSpec>;
+  hide?: string[];
   defaults?: PolicyMetadata;
   rules?: ConfigRule[];
   filePath?: string;
@@ -66,6 +89,9 @@ export interface SnippetfenceConfig extends LegacyConfig {
 }
 
 export interface ResolvedConfig {
+  checks: Record<string, string>;
+  adapters: Record<string, AdapterSpec>;
+  hide: string[];
   include: string[];
   exclude: string[];
   defaults: EffectivePolicy;
@@ -146,4 +172,5 @@ export interface DoctorResult {
   agents: { name: string; detected: boolean; guarded: boolean }[];
   ciWorkflow: boolean;
   activeLeases: number;
+  expiredFences: string[];
 }

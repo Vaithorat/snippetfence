@@ -1,0 +1,15 @@
+{
+  "name": "snippetfence",
+  "version": "1.4.0",
+  "description": "Protect code regions from AI agent edits: blocks write_file/replace on fenced code, plus a skill and MCP server.",
+  "mcpServers": {
+    "snippetfence": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "snippetfence",
+        "mcp"
+      ]
+    }
+  }
+}

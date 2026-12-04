@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import fg from 'fast-glob';
 import { parseDocument } from 'yaml';
 import type {
+  AdapterSpec,
   ConfigRule,
   ConfigValidationIssue,
   ConfigValidationResult,
@@ -20,9 +21,9 @@ export const YAML_CONFIG_FILE = 'snippetfence.yml';
 export const DEFAULT_IGNORE = ['**/node_modules/**', '**/dist/**', '**/.git/**', '**/build/**'];
 export const DEFAULT_INCLUDE = ['**/*.{ts,tsx,js,jsx,go,rs,py,java,c,cpp,cs,swift,kt,scala,php,sql,html,xml,vue,svelte,lua,hs,yaml,yml,toml,sh,bash,r,rb,pl,ini,mjs,cjs,scss,css}'];
 
-const TOP_LEVEL_KEYS = new Set(['defaults', 'exclude', 'include', 'rules']);
+const TOP_LEVEL_KEYS = new Set(['defaults', 'exclude', 'include', 'rules', 'checks', 'adapters', 'hide', 'extends']);
 const POLICY_KEYS = new Set(['severity', 'owners', 'tags', 'message']);
-const RULE_KEYS = new Set(['paths', ...POLICY_KEYS]);
+const RULE_KEYS = new Set(['paths', 'protect', ...POLICY_KEYS]);
 
 export function parseConfig(content: string): LegacyConfig {
   const config: LegacyConfig = {};
@@ -96,6 +97,8 @@ export function resolvePolicy(config: ResolvedConfig, rootDir: string, filePath:
   for (const rule of config.rules) {
     if (matchesAnyPattern(relPath, rule.paths)) {
       policy = mergePolicy(policy, rule);
+      if (rule.protect === true) policy.protectFile = true;
+      else if (Array.isArray(rule.protect)) policy.protectSymbols = [...(policy.protectSymbols ?? []), ...rule.protect];
     }
   }
 
@@ -174,7 +177,8 @@ function validateYamlConfig(cwd: string, configPath: string): ConfigValidationRe
     };
   }
 
-  const value = document.toJS();
+  let value = document.toJS();
+  if (isRecord(value) && value.extends !== undefined) value = applyExtends(value, path.dirname(configPath), 0);
   if (value === null || value === undefined) {
     return {
       valid: true,
@@ -218,6 +222,15 @@ function normalizeYamlConfig(value: Record<string, unknown>, configPath: string)
   if (Array.isArray(value.exclude)) {
     config.exclude = value.exclude.filter((entry): entry is string => typeof entry === 'string');
   }
+  if (isRecord(value.checks)) {
+    config.checks = Object.fromEntries(Object.entries(value.checks).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  }
+  if (isRecord(value.adapters)) {
+    config.adapters = Object.fromEntries(Object.entries(value.adapters).filter(([, v]) => isRecord(v))) as Record<string, AdapterSpec>;
+  }
+  if (Array.isArray(value.hide)) {
+    config.hide = value.hide.filter((entry): entry is string => typeof entry === 'string');
+  }
   if (isRecord(value.defaults)) {
     config.defaults = normalizePolicy(value.defaults);
   }
@@ -225,6 +238,7 @@ function normalizeYamlConfig(value: Record<string, unknown>, configPath: string)
     config.rules = value.rules.filter(isRecord).map(rule => ({
       paths: Array.isArray(rule.paths) ? rule.paths.filter((entry): entry is string => typeof entry === 'string') : [],
       ...normalizePolicy(rule),
+      ...(rule.protect === true || Array.isArray(rule.protect) ? { protect: rule.protect as boolean | string[] } : {}),
     }));
   }
 
@@ -297,6 +311,15 @@ function validateNormalizedConfig(
             level: 'error',
             code: 'invalid-rule-paths',
             message: `rules[${index}].paths must be an array of strings`,
+            filePath,
+          });
+        }
+
+        if (rule.protect !== undefined && rule.protect !== true && !(Array.isArray(rule.protect) && rule.protect.every(s => typeof s === 'string'))) {
+          issues.push({
+            level: 'error',
+            code: 'invalid-rule-protect',
+            message: `rules[${index}].protect must be true or an array of symbol names`,
             filePath,
           });
         }
@@ -473,6 +496,9 @@ function normalizePolicy(value: Record<string, unknown>): PolicyMetadata {
 
 function createResolvedConfig(config: Partial<SnippetfenceConfig>): ResolvedConfig {
   return {
+    checks: { ...config.checks },
+    adapters: { ...config.adapters },
+    hide: [...(config.hide ?? [])],
     include: config.include && config.include.length > 0 ? [...config.include] : [...DEFAULT_INCLUDE],
     exclude: [...DEFAULT_IGNORE, ...(config.exclude ?? [])],
     defaults: mergePolicy({ severity: 'error' }, config.defaults),
@@ -482,6 +508,7 @@ function createResolvedConfig(config: Partial<SnippetfenceConfig>): ResolvedConf
       owners: rule.owners ? [...rule.owners] : undefined,
       tags: rule.tags ? [...rule.tags] : undefined,
       message: rule.message,
+      protect: Array.isArray(rule.protect) ? [...rule.protect] : rule.protect,
     })),
     filePath: config.filePath,
     format: config.format ?? 'none',
@@ -494,6 +521,8 @@ function mergePolicy(base: EffectivePolicy, override?: PolicyMetadata): Effectiv
     owners: override?.owners ? [...override.owners] : base.owners ? [...base.owners] : undefined,
     tags: override?.tags ? [...override.tags] : base.tags ? [...base.tags] : undefined,
     message: override?.message ?? base.message,
+    protectFile: base.protectFile,
+    protectSymbols: base.protectSymbols,
   };
 }
 
@@ -593,4 +622,33 @@ function escapeRegex(value: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// extends: local policy files merged underneath this one (rules and lists concatenate, maps merge, this file wins)
+function applyExtends(value: Record<string, unknown>, dir: string, depth: number): Record<string, unknown> {
+  const refs = typeof value.extends === 'string' ? [value.extends] : Array.isArray(value.extends) ? value.extends.filter((e): e is string => typeof e === 'string') : [];
+  if (refs.length === 0 || depth > 3) return value;
+  let merged: Record<string, unknown> = {};
+  for (const ref of refs) {
+    const p = path.resolve(dir, ref);
+    let base: unknown;
+    try {
+      base = parseDocument(fs.readFileSync(p, 'utf-8')).toJS();
+    } catch {
+      continue;
+    }
+    if (isRecord(base)) merged = combine(merged, applyExtends(base, path.dirname(p), depth + 1));
+  }
+  return combine(merged, value);
+}
+
+function combine(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...a, ...b };
+  for (const key of ['include', 'exclude', 'rules', 'hide']) {
+    if (Array.isArray(a[key]) || Array.isArray(b[key])) out[key] = [...(Array.isArray(a[key]) ? a[key] : []), ...(Array.isArray(b[key]) ? b[key] : [])];
+  }
+  for (const key of ['defaults', 'checks', 'adapters']) {
+    if (isRecord(a[key]) || isRecord(b[key])) out[key] = { ...(isRecord(a[key]) ? a[key] : {}), ...(isRecord(b[key]) ? b[key] : {}) };
+  }
+  return out;
 }

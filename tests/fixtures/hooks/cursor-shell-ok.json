@@ -1,0 +1,13 @@
+{
+  "agent": "cursor",
+  "source": "written from the vendor hook docs, not recorded",
+  "expect": "allowed",
+  "payload": {
+    "hook_event_name": "preToolUse",
+    "tool_name": "Shell",
+    "cwd": "<DIR>",
+    "tool_input": {
+      "command": "npm test"
+    }
+  }
+}

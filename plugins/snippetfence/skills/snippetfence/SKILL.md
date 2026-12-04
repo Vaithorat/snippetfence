@@ -21,10 +21,11 @@ When the user asks to protect, fence or lock code:
 
 ## When an edit is blocked ("snippetfence: BLOCKED")
 
-1. Stop. Do not retry, do not work around it with Bash (`sed`, `mv`, `tee`), another tool, a new file, or by editing `.snippetfence/`.
+1. Stop. Do not retry, and do not work around it with Bash (`sed`, `mv`, `tee`), another tool, a new file, `--no-verify`, or by editing hook configs, `snippetfence.lock` or `.snippetfence/`.
 2. Tell the user which region (file and lines) needs to change and why.
-3. Ask the user to run this in their own terminal: `npx snippetfence unfence <file> --for 30m`. It needs a real terminal, so you cannot run it for them.
-4. Continue only after the user confirms. The lease expires on its own; `npx snippetfence refence` ends it early.
+3. Run `npx snippetfence request <file> --reason "<why>"`. It records a pending request and prints an id.
+4. Tell the user to run `npx snippetfence approve <id>` in their own terminal (it needs a real terminal, so you cannot run it for them).
+5. Continue only after the user confirms. The approval expires on its own; `npx snippetfence refence` ends it early.
 
 ## Setup and health
 

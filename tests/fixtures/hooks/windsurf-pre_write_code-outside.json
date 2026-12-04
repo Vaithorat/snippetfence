@@ -1,0 +1,17 @@
+{
+  "agent": "windsurf",
+  "source": "written from the vendor hook docs, not recorded",
+  "expect": "allowed",
+  "payload": {
+    "agent_action_name": "pre_write_code",
+    "tool_info": {
+      "file_path": "<DIR>/g.ts",
+      "edits": [
+        {
+          "old_string": "line1",
+          "new_string": "x"
+        }
+      ]
+    }
+  }
+}

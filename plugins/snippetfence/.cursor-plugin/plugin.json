@@ -1,0 +1,5 @@
+{
+  "name": "snippetfence",
+  "description": "Protect code regions from AI agent edits. Skill for fencing code and handling blocked edits.",
+  "version": "1.4.0"
+}

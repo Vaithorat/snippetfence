@@ -1,0 +1,22 @@
+{
+  "name": "snippetfence-vscode",
+  "displayName": "snippetfence",
+  "description": "Highlight code regions protected by snippetfence fence markers",
+  "version": "0.1.0",
+  "publisher": "vaithorat",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Vaithorat/snippetfence"
+  }
+}

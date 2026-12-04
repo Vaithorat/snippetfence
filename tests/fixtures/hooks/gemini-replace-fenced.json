@@ -1,0 +1,15 @@
+{
+  "agent": "gemini",
+  "source": "written from the vendor hook docs, not recorded",
+  "expect": "blocked",
+  "payload": {
+    "hook_event_name": "BeforeTool",
+    "tool_name": "replace",
+    "cwd": "<DIR>",
+    "tool_input": {
+      "file_path": "<DIR>/f.ts",
+      "old_string": "return true;",
+      "new_string": "return false;"
+    }
+  }
+}

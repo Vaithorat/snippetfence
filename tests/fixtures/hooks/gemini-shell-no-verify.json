@@ -1,0 +1,13 @@
+{
+  "agent": "gemini",
+  "source": "written from the vendor hook docs, not recorded",
+  "expect": "blocked",
+  "payload": {
+    "hook_event_name": "BeforeTool",
+    "tool_name": "run_shell_command",
+    "cwd": "<DIR>",
+    "tool_input": {
+      "command": "git commit --no-verify -m x"
+    }
+  }
+}

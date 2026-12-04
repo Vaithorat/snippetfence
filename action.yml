@@ -16,24 +16,45 @@ inputs:
     description: snippetfence npm version or tag
     required: false
     default: latest
+  sarif:
+    description: Upload results to GitHub code scanning (needs `security-events: write` permission)
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
     - uses: actions/setup-node@v4
       with:
         node-version: 22
-    - shell: bash
+    - id: base
+      shell: bash
       env:
         INPUT_BASE: ${{ inputs.base }}
-        FAIL_ON: ${{ inputs.fail-on }}
-        VERSION: ${{ inputs.version }}
         PR_BASE_REF: ${{ github.base_ref }}
         PUSH_BEFORE: ${{ github.event.before }}
       run: |
         base="$INPUT_BASE"
         if [ -z "$base" ] && [ -n "$PR_BASE_REF" ]; then base="origin/$PR_BASE_REF"; fi
         if [ -z "$base" ]; then base="$PUSH_BEFORE"; fi
-        if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
-          echo "snippetfence: no base ref to compare against, skipping"; exit 0
-        fi
-        npx -y "snippetfence@$VERSION" check --base "$base" --fail-on "$FAIL_ON"
+        if [ "$base" = "0000000000000000000000000000000000000000" ]; then base=""; fi
+        echo "ref=$base" >> "$GITHUB_OUTPUT"
+    - if: inputs.sarif == 'true' && steps.base.outputs.ref != ''
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        BASE: ${{ steps.base.outputs.ref }}
+      run: npx -y "snippetfence@$VERSION" check --base "$BASE" --format sarif --report-file snippetfence.sarif --dry-run > /dev/null
+    - if: inputs.sarif == 'true' && steps.base.outputs.ref != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: snippetfence.sarif
+        category: snippetfence
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        BASE: ${{ steps.base.outputs.ref }}
+      run: |
+        npx -y "snippetfence@$VERSION" verify
+        if [ -z "$BASE" ]; then echo "snippetfence: no base ref to compare against, skipping diff check"; exit 0; fi
+        npx -y "snippetfence@$VERSION" check --base "$BASE" --fail-on "$FAIL_ON"

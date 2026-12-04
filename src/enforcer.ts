@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { loadConfig, matchesAnyPattern, resolvePolicy, toRepoRelativePath } from './config.js';
 import { leasedPaths } from './lease.js';
+import { LOCK_FILE, hashRegion, lockApproves, parseLock } from './lock.js';
 import { parseContent } from './parser.js';
 import type { CheckResult, EffectivePolicy, PolicySeverity, ProtectedRegion, ResolvedConfig, Violation } from './types.js';
 
@@ -252,6 +253,8 @@ export function checkRefChanges(cwd: string, base: string, head: string, options
   const allViolations: Violation[] = [];
   let regionsChecked = 0;
   const renamedTo = new Set(renames.map(r => r.newPath));
+  const headLock = parseLock(getRefFileContent(head, LOCK_FILE, cwd));
+  const baseLock = parseLock(getRefFileContent(base, LOCK_FILE, cwd));
 
   for (const file of files) {
     if (renamedTo.has(file)) continue; // ponytail: rename targets handled by checkRenameViolations; path-filtered diff shows false full-add
@@ -259,10 +262,13 @@ export function checkRefChanges(cwd: string, base: string, head: string, options
     if (!isFileInScope(config, cwd, absPath)) continue;
     const policy = resolvePolicy(config, cwd, absPath);
     const previousRegions = parsePreviousRegions(getRefFileContent(base, file, cwd), absPath, policy);
-    const currentRegions = parsePreviousRegions(getRefFileContent(head, file, cwd), absPath, policy);
+    const headContent = getRefFileContent(head, file, cwd);
+    const currentRegions = parsePreviousRegions(headContent, absPath, policy);
 
     regionsChecked += currentRegions.length;
     if (previousRegions.length === 0 && currentRegions.length === 0) continue;
+    const headHashes = currentRegions.map(r => hashRegion(headContent ?? '', r.startLine, r.endLine));
+    if (lockApproves(headLock, baseLock, file, headHashes)) continue; // re-locked in this change; the lock file's reviewers are the approvers
 
     const diff = getDiffBetweenRefs(file, cwd, base, head);
     if (!diff) continue;
@@ -274,9 +280,10 @@ export function checkRefChanges(cwd: string, base: string, head: string, options
   allViolations.push(...checkDeletedFileViolations(deletedFiles, config, cwd, getRef));
   allViolations.push(...checkRenameViolations(renames, config, cwd, base, head));
 
+  const effective = applyAllowIf(dedupeViolations(allViolations), config, cwd);
   return finalizeResult({
-    passed: allViolations.length === 0,
-    violations: dedupeViolations(allViolations),
+    passed: effective.length === 0,
+    violations: effective,
     filesChecked: files.length + deletedFiles.length,
     regionsChecked,
     failOn,
@@ -387,10 +394,11 @@ function checkChanges(cwd: string, mode: 'staged' | 'working', config?: Resolved
     ? (file: string) => parsePreviousRegions(getHeadFileContent(file, cwd), path.resolve(cwd, file), { severity: 'error' })
     : (file: string) => parsePreviousRegions(getStagedFileContent(file, cwd), path.resolve(cwd, file), { severity: 'error' });
   allViolations.push(...checkDeletedFileViolations(deletedFiles, resolvedConfig, cwd, getRef));
+  const effective = applyAllowIf(dedupeViolations(allViolations), resolvedConfig, cwd);
 
   return {
-    passed: allViolations.length === 0,
-    violations: dedupeViolations(allViolations),
+    passed: effective.length === 0,
+    violations: effective,
     filesChecked: files.length + deletedFiles.length,
     regionsChecked,
     failOn: 'error',
@@ -414,11 +422,7 @@ function checkUntrackedChanges(cwd: string, config?: ResolvedConfig): CheckResul
       const content = fs.readFileSync(absPath, 'utf-8');
       const policy = resolvePolicy(resolvedConfig, cwd, absPath);
       const regions = parseContent(content, absPath, 0, policy);
-      regionsChecked += regions.length;
-      if (regions.length === 0) continue;
-
-      const changedLines = content.split('\n').map((_, index) => index + 1);
-      allViolations.push(...checkViolations(regions, changedLines, absPath));
+      regionsChecked += regions.length; // new, untracked files cannot modify protected code
     } catch {
       continue;
     }
@@ -449,13 +453,17 @@ function checkDiffViolations(
   const filePreviousRegions = previousRegions.filter(region => region.filePath === path.resolve(filePath));
   const fileCurrentRegions = currentRegions.filter(region => region.filePath === path.resolve(filePath));
   const violations: Violation[] = [];
+  const hunks = parseDiffHunks(diff);
+  // a fence whose begin marker is itself newly added did not protect anything before this change
+  const addedAnywhere = new Set(hunks.flatMap(h => h.addedLines));
 
-  for (const hunk of parseDiffHunks(diff)) {
+  for (const hunk of hunks) {
     const addedByRegion = new Map<string, number[]>();
     const removedByRegion = new Map<string, number[]>();
 
     for (const line of hunk.addedLines) {
       for (const region of fileCurrentRegions) {
+        if (addedAnywhere.has(region.startLine)) continue;
         if (line >= region.startLine && line <= region.endLine) {
           const key = `${region.id}:${region.filePath}`;
           const arr = addedByRegion.get(key) ?? [];
@@ -488,6 +496,28 @@ function checkDiffViolations(
   }
 
   return violations;
+}
+
+// A region fenced with allow-if=<name> may change when the named check from snippetfence.yml passes
+function applyAllowIf(violations: Violation[], config: ResolvedConfig, cwd: string): Violation[] {
+  const cache = new Map<string, boolean>();
+  const passes = (name: string): boolean => {
+    if (!cache.has(name)) {
+      let ok = false;
+      const command = config.checks[name];
+      if (command) {
+        try {
+          execSync(command, { cwd, stdio: 'pipe', timeout: 600000 });
+          ok = true;
+        } catch {
+          ok = false;
+        }
+      }
+      cache.set(name, ok);
+    }
+    return cache.get(name) as boolean;
+  };
+  return violations.filter(v => !(v.region.allowIf && passes(v.region.allowIf)));
 }
 
 function dedupeViolations(violations: Violation[]): Violation[] {

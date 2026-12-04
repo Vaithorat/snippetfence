@@ -1,0 +1,19 @@
+{
+  "agent": "codex",
+  "source": "recorded from codex exec (codex-cli 0.165.0) on 2026-12-04",
+  "expect": "allowed",
+  "payload": {
+    "session_id": "<SESSION>",
+    "turn_id": "01a24060-6c10-76e2-8cc7-ac88d787a59b",
+    "transcript_path": "<TRANSCRIPT>",
+    "cwd": "<DIR>",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-6-astra",
+    "permission_mode": "bypassPermissions",
+    "tool_name": "apply_patch",
+    "tool_input": {
+      "command": "*** Begin Patch\n*** Update File: <DIR>/f.ts\n@@\n-export const b = 2;\n+export const b = 3;\n*** End Patch"
+    },
+    "tool_use_id": "<ID>"
+  }
+}

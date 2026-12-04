@@ -1,0 +1,39 @@
+name: snippetfence
+description: Fail the build when a change modifies a snippetfence-protected code region
+branding:
+  icon: shield
+  color: red
+inputs:
+  base:
+    description: Base git ref to compare against. Defaults to the PR base branch, or the previous commit on push.
+    required: false
+    default: ""
+  fail-on:
+    description: Failure threshold (warn or error)
+    required: false
+    default: error
+  version:
+    description: snippetfence npm version or tag
+    required: false
+    default: latest
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - shell: bash
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        VERSION: ${{ inputs.version }}
+        PR_BASE_REF: ${{ github.base_ref }}
+        PUSH_BEFORE: ${{ github.event.before }}
+      run: |
+        base="$INPUT_BASE"
+        if [ -z "$base" ] && [ -n "$PR_BASE_REF" ]; then base="origin/$PR_BASE_REF"; fi
+        if [ -z "$base" ]; then base="$PUSH_BEFORE"; fi
+        if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+          echo "snippetfence: no base ref to compare against, skipping"; exit 0
+        fi
+        npx -y "snippetfence@$VERSION" check --base "$base" --fail-on "$FAIL_ON"

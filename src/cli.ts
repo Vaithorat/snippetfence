@@ -9,8 +9,14 @@ import { addFence } from './add.js';
 import { parseFile, parseRepo } from './parser.js';
 import { checkAllChanges, checkRefChanges, checkStagedChanges } from './enforcer.js';
 import { installHook } from './hook.js';
+import { AGENT_NAMES, installAgentGuard, parseAgents } from './agents.js';
+import { grantLease, listLeases, parseDuration, revokeLease } from './lease.js';
+import { CI_WORKFLOW, SKILL_MD } from './templates.js';
+import * as readline from 'node:readline/promises';
 import { writeGeneratedFile, checkGeneratedFile } from './generate.js';
 import { runDoctor } from './doctor.js';
+import { guardToolCall, normalizeInput } from './guard.js';
+import type { GuardAgent } from './guard.js';
 import { validateRepository } from './validate.js';
 import { buildCheckJson, buildSarifReport } from './report.js';
 import { VERSION } from './version.js';
@@ -89,6 +95,32 @@ cli
     const stream = result.passed || options.dryRun ? process.stdout : process.stderr;
     stream.write(`${output}\n`);
     process.exit(result.passed || options.dryRun ? EXIT_OK : EXIT_VIOLATIONS);
+  });
+
+cli
+  .command('guard', 'Pre-edit hook: read tool call JSON on stdin, block edits to protected regions')
+  .option('--agent <agent>', 'Hook payload format: claude (default), cursor, codex, gemini, windsurf')
+  .action((options: { agent?: string }) => {
+    const agent = (options.agent ?? 'claude') as GuardAgent;
+    let input;
+    try {
+      input = normalizeInput(JSON.parse(fs.readFileSync(0, 'utf-8')), agent);
+    } catch {
+      input = {}; // not our payload; never block on bad input
+    }
+    const result = guardToolCall(input, process.cwd());
+    if (agent === 'cursor') {
+      // cursor permission hooks need JSON on stdout for every call
+      console.log(JSON.stringify(result.blocked
+        ? { permission: 'deny', user_message: 'snippetfence: protected region', agent_message: result.message }
+        : { permission: 'allow' }));
+      process.exit(EXIT_OK);
+    }
+    if (result.blocked) {
+      console.error(result.message);
+      process.exit(EXIT_ERROR);
+    }
+    process.exit(EXIT_OK);
   });
 
 cli
@@ -218,15 +250,28 @@ cli
   });
 
 cli
-  .command('init', 'Install pre-commit hook')
+  .command('init', 'Set up snippetfence: pre-commit hook, agent edit guards, CI check')
   .option('--manager <manager>', 'Hook manager to use (husky, pre-commit, lefthook, raw)')
-  .action((options: { manager?: string }) => {
+  .option('--agents <list>', 'Agents to guard: auto (default), all, or a comma list of ' + AGENT_NAMES.join(','))
+  .option('--ci <provider>', 'CI workflow to write: github or none (default: github when .github/ exists)')
+  .action((options: { manager?: string; agents?: string; ci?: string }) => {
     const cwd = process.cwd();
     const validManagers: HookManager[] = ['husky', 'pre-commit', 'lefthook', 'raw'];
     const manager = options.manager as HookManager | undefined;
     if (manager && !validManagers.includes(manager)) {
       console.error(pc.red(`Invalid hook manager: ${manager}`));
       console.error(pc.dim(`Valid managers: ${validManagers.join(', ')}`));
+      process.exit(EXIT_ERROR);
+    }
+    if (options.ci && !['github', 'none'].includes(options.ci)) {
+      console.error(pc.red(`Invalid --ci value: ${options.ci} (use github or none)`));
+      process.exit(EXIT_ERROR);
+    }
+    let agents: ReturnType<typeof parseAgents>;
+    try {
+      agents = parseAgents(options.agents, cwd);
+    } catch (err) {
+      console.error(pc.red(err instanceof Error ? err.message : String(err)));
       process.exit(EXIT_ERROR);
     }
     const result = installHook(cwd, manager);
@@ -237,6 +282,93 @@ cli
       console.error(pc.red(`✗ ${result.message}`));
       process.exit(EXIT_ERROR);
     }
+
+    let failed = false;
+    for (const agent of agents) {
+      const r = installAgentGuard(cwd, agent);
+      console.log(r.success ? pc.green(`✓ ${r.message}`) : pc.red(`✗ ${r.message}`));
+      failed ||= !r.success;
+    }
+    if (agents.includes('codex')) {
+      console.log(pc.yellow('  Codex skips new hooks until you approve them: open `codex`, run /hooks, trust the snippetfence hook.'));
+    }
+
+    if (agents.includes('claude')) {
+      const skill = path.join(cwd, '.claude', 'skills', 'snippetfence', 'SKILL.md');
+      if (!fs.existsSync(skill)) {
+        fs.mkdirSync(path.dirname(skill), { recursive: true });
+        fs.writeFileSync(skill, SKILL_MD, 'utf-8');
+        console.log(pc.green('✓ Claude skill added to .claude/skills/snippetfence/SKILL.md'));
+      }
+    }
+
+    const wantCi = options.ci ? options.ci === 'github' : fs.existsSync(path.join(cwd, '.github'));
+    if (wantCi) {
+      const wf = path.join(cwd, '.github', 'workflows', 'snippetfence.yml');
+      if (fs.existsSync(wf)) {
+        console.log(pc.green('✓ CI workflow already at .github/workflows/snippetfence.yml'));
+      } else {
+        fs.mkdirSync(path.dirname(wf), { recursive: true });
+        fs.writeFileSync(wf, CI_WORKFLOW, 'utf-8');
+        console.log(pc.green('✓ CI workflow written to .github/workflows/snippetfence.yml'));
+      }
+    }
+
+    const ignorePath = path.join(cwd, '.gitignore');
+    const ignore = fs.existsSync(ignorePath) ? fs.readFileSync(ignorePath, 'utf-8') : '';
+    if (!ignore.split('\n').includes('.snippetfence/')) {
+      fs.writeFileSync(ignorePath, ignore + (ignore === '' || ignore.endsWith('\n') ? '' : '\n') + '.snippetfence/\n', 'utf-8');
+    }
+
+    console.log(pc.dim('Run `snippetfence doctor` to verify the setup.'));
+    if (failed) process.exit(EXIT_ERROR);
+  });
+
+cli
+  .command('unfence <file>', 'Temporarily lift protection on a file (human only, needs a terminal)')
+  .option('--for <duration>', 'Lease length, e.g. 30m or 2h (max 24h)', { default: '30m' })
+  .option('--yes', 'Skip the confirmation prompt')
+  .action(async (file: string, options: { for: string; yes?: boolean }) => {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      console.error(pc.red('unfence must be run by a person in an interactive terminal, not by an agent or script.'));
+      process.exit(EXIT_ERROR);
+    }
+    const abs = path.resolve(file);
+    try {
+      const ms = parseDuration(options.for);
+      if (!fs.existsSync(abs)) throw new Error(`File not found: ${file}`);
+      if (parseFile(abs).length === 0) throw new Error(`No protected regions in ${file}`);
+      if (!options.yes) {
+        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        const answer = await rl.question(`Let agents edit protected regions in ${file} for ${options.for}? [y/N] `);
+        rl.close();
+        if (!/^y(es)?$/i.test(answer.trim())) {
+          console.log('Cancelled.');
+          process.exit(EXIT_OK);
+        }
+      }
+      const lease = grantLease(process.cwd(), abs, ms);
+      console.log(pc.green(`✓ ${lease.file} unfenced until ${lease.expiresAt}`));
+      console.log(pc.dim('Local only: CI still flags the change unless the fence is removed in a reviewed commit. End early with `snippetfence refence`.'));
+    } catch (err) {
+      console.error(pc.red(err instanceof Error ? err.message : String(err)));
+      process.exit(EXIT_ERROR);
+    }
+  });
+
+cli
+  .command('refence [file]', 'End unfence leases (one file, or all)')
+  .action((file?: string) => {
+    const n = revokeLease(process.cwd(), file ? path.resolve(file) : undefined);
+    console.log(n > 0 ? pc.green(`✓ Ended ${n} lease(s)`) : 'No active leases.');
+  });
+
+cli
+  .command('leases', 'List active unfence leases')
+  .action(() => {
+    const leases = listLeases(process.cwd());
+    if (leases.length === 0) console.log('No active leases.');
+    for (const l of leases) console.log(`${l.file}  until ${l.expiresAt}`);
   });
 
 cli
@@ -287,6 +419,9 @@ cli
         hookManager: result.hookManager,
         fencesValid: result.fencesValid,
         protectedRegions: result.protectedRegions,
+        agents: result.agents,
+        ciWorkflow: result.ciWorkflow,
+        activeLeases: result.activeLeases,
         warnings: result.warnings.map(warning => ({
           type: warning.type,
           message: warning.message,
@@ -311,6 +446,16 @@ cli
     } else {
       console.log(pc.yellow('  ⚠ No pre-commit hook installed - run `snippetfence init`'));
     }
+
+    for (const agent of result.agents.filter(a => a.detected || a.guarded)) {
+      console.log(agent.guarded
+        ? pc.green(`  ✓ ${agent.name}: edit guard installed`)
+        : pc.yellow(`  ⚠ ${agent.name}: no edit guard - run \`snippetfence init --agents ${agent.name}\``));
+    }
+    console.log(result.ciWorkflow
+      ? pc.green('  ✓ CI workflow found')
+      : pc.yellow('  ⚠ No CI workflow - run `snippetfence init --ci github`'));
+    if (result.activeLeases > 0) console.log(pc.yellow(`  ⚠ ${result.activeLeases} unfence lease(s) active - see \`snippetfence leases\``));
 
     console.log(pc.cyan(`  ℹ ${result.protectedRegions} protected region(s) found`));
 
@@ -407,7 +552,7 @@ function formatTextCheckResult(result: ReturnType<typeof checkStagedChanges>, cw
   }
   lines.push(pc.yellow(`\nBlocking threshold: ${result.failOn}`));
   lines.push(pc.yellow('These regions are marked with @fence-begin/@fence-end and cannot be modified.'));
-  lines.push(pc.yellow('Remove the annotations if this change is intentional.'));
+  lines.push(pc.yellow('Ask a human to unfence the region (separate commit) if this change is intentional.'));
   return lines.join('\n');
 }
 

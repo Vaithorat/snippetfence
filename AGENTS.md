@@ -45,12 +45,12 @@ npx snippetfence scan src/payments.ts
 
 ### Enforcement
 
-snippetfence installs a pre-commit hook that blocks commits modifying protected regions. The hook also detects fenced file deletions and renames that strip fence markers. If your changes are blocked:
+snippetfence blocks changes to protected regions at three points: a Claude Code `PreToolUse` hook (`snippetfence guard`, blocks Edit/Write/MultiEdit before they land), a pre-commit hook, and CI (`snippetfence check --base <ref>`). The checks also detect fenced file deletions, renames, and removed fence markers. If your changes are blocked:
 
 1. Review which fenced regions are affected
-2. If the change is intentional, remove the `@fence-begin`/`@fence-end` markers
-3. Make the change
-4. Re-add the markers if the region should remain protected
+2. **Do not remove or edit the fence markers yourself.** Removing them is itself flagged as a violation
+3. Tell the user which regions need to change and why, then wait
+4. The user unfences with `npx snippetfence unfence <file> --for 30m` in their own terminal (agents cannot run it), or by removing the fence in their own commit. Make your change only after they confirm
 
 ### MCP Integration
 
@@ -81,6 +81,10 @@ snippetfence/
 │   ├── enforcer.ts     # Git diff enforcement
 │   ├── config.ts       # YAML/legacy config loading
 │   ├── hook.ts         # Pre-commit hook installer
+│   ├── guard.ts        # Edit-time guard (agent PreToolUse hooks)
+│   ├── agents.ts       # Per-agent hook config install/detect
+│   ├── lease.ts        # Time-boxed unfence leases
+│   ├── templates.ts    # Embedded skill + CI workflow
 │   ├── generate.ts     # Agent instruction generator
 │   ├── mcp-server.ts   # MCP server
 │   ├── report.ts       # JSON/SARIF report builders
@@ -95,7 +99,7 @@ snippetfence/
 
 ```bash
 npm install
-npm test          # 193 tests (vitest)
+npm test          # vitest
 npm run build
 npm run lint      # eslint src/
 npm run typecheck # tsc --noEmit

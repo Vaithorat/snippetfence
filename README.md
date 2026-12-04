@@ -20,12 +20,12 @@
 
 **snippetfence** lets you mark code regions as protected using simple comment annotations. When AI coding agents (Claude Code, Cursor, Copilot, Codex, Gemini CLI, and more) read your code, they see the fence markers and know not to modify those regions. Pre-commit hooks provide hard enforcement — fenced code cannot be committed if modified.
 
-`v1.3` adds `generate --check` for CI drift detection, managed content markers to preserve user-written instructions, and clear errors for missing base refs.
+`v1.4` adds edit-time guards for Claude Code, Codex, Cursor, Gemini CLI and Windsurf, one-command `init`, a Claude Code plugin, a GitHub Action and `unfence` approvals. `v1.3` added `generate --check` for CI drift detection, managed content markers to preserve user-written instructions, and clear errors for missing base refs.
 
 ## Quick Start
 
 ```bash
-npx snippetfence init        # Install pre-commit hook
+npx snippetfence init        # Pre-commit hook + edit guards for detected agents + CI check + Claude skill
 npx snippetfence generate    # Generate agent-specific instructions
 npx snippetfence scan .      # Scan repo for protected regions
 npx snippetfence check --all # Check staged, unstaged, and untracked changes
@@ -180,6 +180,10 @@ All read `AGENTS.md` natively. Run `snippetfence generate` to create it.
 | `snippetfence check` | Check staged git changes against protected regions |
 | `snippetfence validate` | Validate config and fence layout across the repo |
 | `snippetfence add <file>` | Insert fence markers around a line range |
+| `snippetfence guard [--agent <name>]` | Pre-edit hook: block edits to protected regions (reads hook JSON on stdin) |
+| `snippetfence unfence <file> [--for 30m]` | Human-only: lift protection on a file for a limited time (needs a terminal) |
+| `snippetfence refence [file]` | End unfence leases early |
+| `snippetfence leases` | List active leases |
 | `snippetfence scan <file>` | Scan a file for protected regions |
 | `snippetfence scan .` | Scan entire repo for protected regions |
 | `snippetfence list` | List all protected regions in the repo |
@@ -324,6 +328,59 @@ Reasons may be quoted or unquoted.
 
 When you run `snippetfence generate`, it creates instruction files that tell AI agents about protected regions. Most agents will respect these instructions.
 
+### Layer 1.5: Edit-time Guard
+
+`snippetfence guard --agent <name>` is a pre-edit hook. It reads the agent's tool-call JSON on stdin and blocks edits that touch a fenced region before the file changes. Shell writes (`sed`, `mv`) are not covered; the pre-commit hook and CI catch those.
+
+| Agent | Config file | Hook | Status |
+|-------|-------------|------|--------|
+| Claude Code | `.claude/settings.json` | `PreToolUse` on `Edit\|Write\|MultiEdit` | tested end to end |
+| Codex CLI | `.codex/hooks.json` | `PreToolUse` on `apply_patch` | tested end to end; approve once via `/hooks` |
+| Cursor | `.cursor/hooks.json` | `preToolUse` on `Write\|Delete` | untested; Write payload shape inferred |
+| Gemini CLI | `.gemini/settings.json` | `BeforeTool` on `write_file\|replace` | untested |
+| Windsurf | `.windsurf/hooks.json` | `pre_write_code` | untested |
+
+Claude Code example:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Edit|Write|MultiEdit", "hooks": [{ "type": "command", "command": "npx snippetfence guard" }] }
+    ]
+  }
+}
+```
+
+For the other agents use `npx snippetfence guard --agent codex|cursor|gemini|windsurf` as the command. Codex skips unreviewed project hooks until you trust them in `/hooks`.
+
+#### One-command setup
+
+`snippetfence init` detects which agents the repo uses (`.claude`, `.codex`, `.cursor`, `.gemini`, `.windsurf`), merges the guard into each config without touching existing settings, installs the pre-commit hook, writes `.github/workflows/snippetfence.yml` when `.github/` exists, adds the Claude skill and ignores `.snippetfence/`. Re-running is safe. Use `--agents all|claude,codex` and `--ci github|none` to override. `snippetfence doctor` shows what is wired.
+
+#### Claude Code plugin
+
+```
+/plugin marketplace add Vaithorat/snippetfence
+/plugin install snippetfence@snippetfence
+```
+
+Installs the edit guard, a `/snippetfence` skill (fence code on request, handle blocked edits) and the MCP server in one step, with no per-repo config.
+
+#### GitHub Action
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- uses: Vaithorat/snippetfence@v1
+```
+
+Compares the PR against its base branch. Inputs: `base`, `fail-on`, `version`.
+
+#### Approving an edit: `unfence`
+
+When the guard blocks an edit, the agent asks you. In your own terminal run `snippetfence unfence src/auth.ts --for 30m`; agents can edit that file until the lease expires (`refence` ends it early). It refuses to run without a terminal, and the guard blocks agents from touching `.snippetfence/`, but this is a guardrail, not a security boundary. Leases are local: the guard and the local pre-commit check honor them, CI (`check --base`) does not, so a change that lands on a protected branch still needs the fence removed in a reviewed commit.
+
 ### Layer 2: Pre-commit Hook (enforced)
 
 When you run `snippetfence init`, it installs a pre-commit hook that checks staged changes against protected regions. If a fenced region is modified, the commit is **blocked**. The hook also detects fenced file deletions and renames that strip fence markers. For a manual full working tree check, run `snippetfence check --all`.
@@ -332,7 +389,7 @@ When you run `snippetfence init`, it installs a pre-commit hook that checks stag
 $ git commit -m "update payment processing"
 snippetfence: VIOLATION: src/payments.ts lines 15-42 (modified at line 23)
 snippetfence: These regions are protected and cannot be modified.
-snippetfence: Remove the @fence-begin/@fence-end annotations if this change is intentional.
+snippetfence: Ask a human to unfence the region (in a separate commit) if this change is intentional.
 
 husky - pre-commit hook exited with code 1
 ```
@@ -432,7 +489,7 @@ You do not need to migrate immediately.
 ## FAQ
 
 **Q: What if I need to modify a protected region?**
-Remove the `@fence-begin`/`@fence-end` markers, make your change, and re-add them. The markers are the protection mechanism.
+A human unfences it: remove the `@fence-begin`/`@fence-end` markers in a separate commit, then make the change and re-add them. Removing markers in the same change as the edit is flagged as a violation, and agents must not do it themselves.
 
 **Q: Does this work with monorepos?**
 Yes. Run `snippetfence scan .` from the monorepo root to scan all packages.

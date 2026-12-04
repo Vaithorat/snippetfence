@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "pre_write_code": [
+      {
+        "command": "npx snippetfence guard --agent windsurf"
+      }
+    ]
+  }
+}

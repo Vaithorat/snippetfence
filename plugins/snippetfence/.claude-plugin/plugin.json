@@ -1,0 +1,10 @@
+{
+  "name": "snippetfence",
+  "description": "Protect code regions from AI agent edits: blocks Edit/Write/MultiEdit on fenced code, plus a skill and MCP server.",
+  "version": "1.4.0",
+  "author": {
+    "name": "Vaithorat"
+  },
+  "homepage": "https://github.com/Vaithorat/snippetfence",
+  "license": "MIT"
+}

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "command": "npx snippetfence guard --agent cursor",
+        "matcher": "Write|Delete",
+        "failClosed": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "snippetfence",
+  "owner": {
+    "name": "Vaithorat"
+  },
+  "plugins": [
+    {
+      "name": "snippetfence",
+      "source": "./plugins/snippetfence",
+      "description": "Protect code regions from AI agent edits"
+    }
+  ],
+  "metadata": {
+    "description": "snippetfence: protect code regions from AI agent edits"
+  }
+}

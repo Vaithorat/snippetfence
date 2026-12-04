@@ -11,3 +11,4 @@ coverage/
 Thumbs.db
 ROADMAP.md
 *.gitignore
+.snippetfence/

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { loadConfig, matchesAnyPattern, resolvePolicy, toRepoRelativePath } from './config.js';
+import { leasedPaths } from './lease.js';
 import { parseContent } from './parser.js';
 import type { CheckResult, EffectivePolicy, PolicySeverity, ProtectedRegion, ResolvedConfig, Violation } from './types.js';
 
@@ -348,10 +349,12 @@ function checkChanges(cwd: string, mode: 'staged' | 'working', config?: Resolved
   const allViolations: Violation[] = [];
   let regionsChecked = 0;
   const renamedTo = new Set(mode === 'staged' ? getRenamedFiles(cwd).map(r => r.newPath) : []);
+  const leased = leasedPaths(cwd);
 
   for (const file of files) {
     if (renamedTo.has(file)) continue; // ponytail: rename targets handled by checkRenameViolations
     const absPath = path.resolve(cwd, file);
+    if (leased.has(absPath)) continue;
     if (!isFileInScope(resolvedConfig, cwd, absPath)) continue;
     const policy = resolvePolicy(resolvedConfig, cwd, absPath);
     let currentRegions: ProtectedRegion[];
@@ -401,10 +404,11 @@ function checkUntrackedChanges(cwd: string, config?: ResolvedConfig): CheckResul
   const resolvedConfig = config ?? loadConfig(cwd);
   const allViolations: Violation[] = [];
   let regionsChecked = 0;
+  const leased = leasedPaths(cwd);
 
   for (const file of files) {
     const absPath = path.resolve(cwd, file);
-    if (!isFileInScope(resolvedConfig, cwd, absPath)) continue;
+    if (leased.has(absPath) || !isFileInScope(resolvedConfig, cwd, absPath)) continue;
 
     try {
       const content = fs.readFileSync(absPath, 'utf-8');

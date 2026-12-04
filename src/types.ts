@@ -143,4 +143,7 @@ export interface DoctorResult {
   fencesValid: boolean;
   warnings: FenceWarning[];
   protectedRegions: number;
+  agents: { name: string; detected: boolean; guarded: boolean }[];
+  ciWorkflow: boolean;
+  activeLeases: number;
 }

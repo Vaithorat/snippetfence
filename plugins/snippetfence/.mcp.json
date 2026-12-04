@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "snippetfence": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "snippetfence",
+        "mcp"
+      ]
+    }
+  }
+}

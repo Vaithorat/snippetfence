@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0 - 2026-12-04
+
+### Added
+
+- `snippetfence guard`: edit-time hook that blocks Edit/Write/MultiEdit (Claude Code), `apply_patch` (Codex), `write_file`/`replace` (Gemini CLI), Write/Delete (Cursor) and `pre_write_code` (Windsurf) on fenced regions before the file changes. Select the payload format with `--agent`. Verified end to end with Claude Code and Codex; the Cursor, Gemini CLI and Windsurf adapters follow their documented hook formats but are untested against the real tools.
+- `snippetfence init` now also detects agents in use, merges guard hooks into their configs without overwriting existing settings, adds a Claude skill, writes a GitHub Actions workflow, and ignores `.snippetfence/`. New flags: `--agents`, `--ci`. Safe to re-run.
+- `snippetfence unfence <file> --for 30m`, `refence` and `leases`: human-only, time-boxed approval to edit a fenced file. Requires an interactive terminal; the guard blocks agents from editing `.snippetfence/`. Honored by the guard and local checks, ignored by `check --base` (CI).
+- `snippetfence doctor` reports per-agent guard status, CI workflow presence and active leases.
+- Claude Code plugin (`plugins/snippetfence`, marketplace manifest in `.claude-plugin/`) bundling the guard hook, a `/snippetfence` skill and the MCP server.
+- Reusable GitHub Action (`action.yml`) that compares a PR against its base branch.
+- Adversarial tests for marker deletion, reformatting, moves to another file and `--no-verify` commits.
+- CI `fence` job running `check --base` on pull requests.
+
+### Changed
+
+- Agent instructions and docs no longer tell agents to remove fence markers to proceed. Agents must stop and ask the user, who unfences with `snippetfence unfence` or in a reviewed commit.
+- Violation message now says to ask a human to unfence the region.
+
 ## 1.3.5 - 2026-07-30
 
 ### Changed
